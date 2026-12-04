@@ -1,0 +1,79 @@
+plugins {
+	id 'java'
+	id 'org.springframework.boot' version '4.2.0'
+	id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.oraclejava'
+version = '0.0.1-SNAPSHOT'
+
+java {
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(17)
+	}
+}
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+	runtimeOnly 'com.mysql:mysql-connector-j'
+	testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
+	testRuntimeOnly 'com.h2database:h2'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
+}
+
+// ---- frontend (Vite) build -> jar static resources ----
+// processResources가 frontend/를 빌드하고 dist/를 classpath의 static/에 넣는다.
+// node 없이 백엔드만 빌드하려면 -PskipFrontend 를 붙인다.
+
+def frontendDir = layout.projectDirectory.dir('frontend')
+def npmCommand = System.getProperty('os.name').toLowerCase().contains('windows') ? 'npm.cmd' : 'npm'
+def skipFrontend = providers.gradleProperty('skipFrontend').isPresent()
+
+def npmInstall = tasks.register('npmInstall', Exec) {
+	group = 'frontend'
+	description = 'Installs frontend dependencies (npm ci).'
+	workingDir = frontendDir
+	commandLine npmCommand, 'ci'
+	inputs.files(frontendDir.file('package.json'), frontendDir.file('package-lock.json'))
+	// node_modules 전체 대신 npm이 쓰는 마커 파일 하나로 up-to-date 여부를 판단한다
+	outputs.file(frontendDir.file('node_modules/.package-lock.json'))
+}
+
+def buildFrontend = tasks.register('buildFrontend', Exec) {
+	group = 'frontend'
+	description = 'Builds the frontend into frontend/dist (npm run build).'
+	dependsOn npmInstall
+	workingDir = frontendDir
+	commandLine npmCommand, 'run', 'build'
+	inputs.dir(frontendDir.dir('src'))
+	inputs.dir(frontendDir.dir('public'))
+	inputs.files(
+		frontendDir.file('index.html'),
+		frontendDir.file('package-lock.json'),
+		frontendDir.file('vite.config.ts'),
+		frontendDir.file('tsconfig.json'),
+		frontendDir.file('tsconfig.app.json'),
+		frontendDir.file('tsconfig.node.json'),
+	)
+	outputs.dir(frontendDir.dir('dist'))
+}
+
+tasks.named('processResources', ProcessResources) {
+	if (!skipFrontend) {
+		from(buildFrontend) {
+			into 'static'
+		}
+	}
+}
